@@ -3,14 +3,14 @@ from os.path import expanduser
 from pathlib import Path
 from random import choice
 from functools import lru_cache
-from zenmpdcore import MPDCore, MPDClient
+from zenmpdcore import MPDCore, MPDClient, get_mpd_client
 
 
 MUSIC_DIR = "/home/richard/Zen/Music/"
 
 
 class ZenMPD(MPDCore):
-    version: str = "0.3"
+    version: str = "0.5"
 
     @staticmethod
     def _get_library_files(folder: str, existing: list | None = None) -> list[str]:
@@ -29,67 +29,91 @@ class ZenMPD(MPDCore):
 
     @staticmethod
     def add(folder: str):
-        client = ZenMPD._ensure_client()
-        for lib_file in ZenMPD._get_library_files(folder):
-            client.add(lib_file)
+        with get_mpd_client() as client:
+            for lib_file in ZenMPD._get_library_files(folder):
+                client.add(lib_file)
 
     @staticmethod
     def replace(folder: str):
-        client = ZenMPD._ensure_client()
-        client.stop()
-        client.clear()
-        for lib_file in ZenMPD._get_library_files(folder):
-            client.add(lib_file)
-        client.play(0)
+        with get_mpd_client() as client:
+            client.stop()
+            client.clear()
+            for lib_file in ZenMPD._get_library_files(folder):
+                client.add(lib_file)
+            client.play(0)
+
+    @staticmethod
+    def _start_playing(client: MPDClient, status: dict):
+        """Start playing given playback has stopped."""
+        current_index = int(status.get("song", -1))
+
+        if current_index >= 0:
+            playlist_length = int(status.get("playlistlength", 0))
+            if current_index >= playlist_length - 1:
+                # Logger.info("StartPlaying: Playing random as at the end")
+                ZenMPD.playrandomalbum()
+            else:
+                # Logger.info(
+                #     "StartPlaying: Resuming from %s of %s",
+                #     current_index,
+                #     playlist_length,
+                # )
+                client.play(current_index)
+        else:
+            # Logger.info("StartPlaying: Playing random as current_index < 0")
+            ZenMPD.playrandomalbum()
 
     @staticmethod
     def play():
-        client = ZenMPD._ensure_client()
-        status = client.status()
-        if status.get("state") == "pause":
-            client.pause(0)
-        elif status.get("state") != "play":
-            client.play(int(status.get("song", 0)))
+        with get_mpd_client() as client:
+            status = client.status()
+
+            # Unpause first, then if it's still not playin
+            if status.get("state") == "pause":
+                client.pause(0)
+                status = client.status()
+            if status.get("state") != "play":
+                ZenMPD._start_playing(client, status)
 
     @staticmethod
     def playpause():
-        client = ZenMPD._ensure_client()
-        status = client.status()
-        match status.get("state"):
-            case "play":
-                client.pause(1)
-            case "pause":
-                client.pause(0)
-            case _:
-                client.play(int(status.get("song", 0)))
+        with get_mpd_client() as client:
+            status = client.status()
+            match status.get("state"):
+                case "play":
+                    client.pause(1)
+                case "pause":
+                    client.pause(0)
+                case _:
+                    ZenMPD._start_playing(client, status)
 
     @staticmethod
     def previous():
-        client = ZenMPD._ensure_client()
-        pos = int(client.status().get("song", 0))
-        client.play(max(pos - 1, 0))
+        with get_mpd_client() as client:
+            pos = int(client.status().get("song", 0))
+            client.play(max(pos - 1, 0))
 
     @staticmethod
     def next():
-        client = ZenMPD._ensure_client()
-        status = client.status()
-        pos = int(status.get("song", -1))
-        if pos + 1 < int(status.get("playlistlength", 0)):
-            client.play(pos + 1)
+        with get_mpd_client() as client:
+            status = client.status()
+            pos = int(status.get("song", -1))
+            if pos + 1 < int(status.get("playlistlength", 0)):
+                client.play(pos + 1)
 
     @staticmethod
     def volup():
-        client = ZenMPD._ensure_client()
-        status = client.status()
-        volume = int(status.get("volume", 0))
-        client.setvol(min(volume + 5, 100))
+        with get_mpd_client() as client:
+            status = client.status()
+            volume = int(status.get("volume", 0))
+            client.setvol(min(volume + 5, 100))
 
     @staticmethod
     def voldown():
-        client = ZenMPD._ensure_client()
-        status = client.status()
-        volume = int(status.get("volume", 0))
-        client.setvol(max(volume - 5, 0))
+        with get_mpd_client() as client:
+            status = client.status()
+            volume = int(status.get("volume", 0))
+            client.setvol(max(volume - 5, 0))
 
     @lru_cache
     @staticmethod
@@ -128,53 +152,53 @@ class ZenMPD(MPDCore):
 
     @staticmethod
     def playrandomalbum():
-        client = ZenMPD._ensure_client()
-        if chosen := ZenMPD._choose_random_album(client):
-            files = ZenMPD._get_library_files(chosen)
-            if files:
-                client.stop()
-                client.clear()
-                for file_ in files:
-                    client.add(file_)
-                client.play(0)
-            else:
-                raise ValueError(f"Not files found to load from: {chosen}")
+        with get_mpd_client() as client:
+            if chosen := ZenMPD._choose_random_album(client):
+                files = ZenMPD._get_library_files(chosen)
+                if files:
+                    client.stop()
+                    client.clear()
+                    for file_ in files:
+                        client.add(file_)
+                    client.play(0)
+                else:
+                    raise ValueError(f"Not files found to load from: {chosen}")
 
     @staticmethod
     def addrandomalbum():
-        client = ZenMPD._ensure_client()
-        if chosen := ZenMPD._choose_random_album(client):
-            for file_ in ZenMPD._get_library_files(chosen):
-                client.add(file_)
+        with get_mpd_client() as client:
+            if chosen := ZenMPD._choose_random_album(client):
+                for file_ in ZenMPD._get_library_files(chosen):
+                    client.add(file_)
 
     @staticmethod
     def _get_folder_art(file_path: str) -> str | None:
         folder_path = Path(MUSIC_DIR + file_path).parent
         for file_name in folder_path.iterdir():
             if file_name.is_file() and file_name.name.lower().endswith(
-                (".jpg", ".jpeg", ".png", ".gif")
+                (".jpg", ".jpeg", ".png")
             ):
                 return str(file_name)
         return None
 
     @staticmethod
     def nowplaying() -> dict | str | None:
-        client = ZenMPD._ensure_client()
-        status = client.status()
-        song = client.currentsong()
-        file_ = song.get("file", "")
-        if file_ and Path(file_).exists():
-            albumart = client.albumart(file_)
-        else:
-            albumart = ZenMPD._get_folder_art(file_)
-        return status, song, albumart
+        with get_mpd_client() as client:
+            status = client.status()
+            song = client.currentsong()
+            file_ = song.get("file", "")
+            if file_ and Path(file_).exists():
+                albumart = client.albumart(file_)
+            else:
+                albumart = ZenMPD._get_folder_art(file_)
+            return status, song, albumart
 
     @staticmethod
     def playlist() -> tuple[list[dict], str | None]:
-        client = ZenMPD._ensure_client()
-        playlist_info = client.playlistinfo()
-        current_id = client.currentsong().get("id")
-        return playlist_info, current_id
+        with get_mpd_client() as client:
+            playlist_info = client.playlistinfo()
+            current_id = client.currentsong().get("id")
+            return playlist_info, current_id
 
     @staticmethod
     def disconnect_client():
@@ -186,3 +210,8 @@ class ZenMPD(MPDCore):
             except:  # noqa BL001
                 pass
             ZenMPD.client = None
+
+
+if __name__ == "__main__":
+    ZenMPD.update()
+    print("MPD Database updated")
