@@ -74,6 +74,7 @@ class MPD2:
                         "Position": song.get("pos", 0),
                         "Volume": status.get("volume", 0),
                         "State": status.get("state", "-"),
+                        "Repeat": "Off" if status.get("repeat", "0") == "0" else "On",
                     }
                     Styler.show_dict("Now Playing", data)
                 with cols[1]:
